@@ -1,0 +1,149 @@
+name: Generar Release
+
+on:
+  push:
+    tags:
+      - 'v*'  # Se dispara cuando se hace push de un tag que empieza con 'v'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # Clona el código del repositorio con todo el historial para generar el changelog
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Obtiene todo el historial de commits
+      
+      # Extrae el nombre del tag actual
+      - name: Obtener nombre del tag
+        id: version
+        run: |
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
+          echo "Versión detectada: $TAG_NAME"
+      
+      # Configura Node.js 20 para el build
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          
+      # Instala dependencias
+      - name: Instalar dependencias
+        run: npm ci
+      
+      # Ejecuta lint y tests antes del release
+      - name: Lint
+        run: npm run lint
+      
+      - name: Test
+        run: npm test
+      
+      # Genera el build
+      - name: Generar Build
+        run: npm run build
+      
+      # Crea el artefacto de build
+      - name: Empaquetar artefacto
+        run: |
+          mkdir -p dist
+          echo "Versión: ${{ steps.version.outputs.tag_name }}" > dist/version.txt
+          echo "Build generado el $(date)" >> dist/version.txt
+          # Empaqueta los archivos esenciales
+          cp -r src/ dist/
+          cp package*.json dist/
+          cd dist && tar -czvf ../release-artifact.tar.gz .
+          echo "Artefacto creado: release-artifact.tar.gz"
+      
+      # Genera el changelog automáticamente basado en commits desde el último tag
+      - name: Generar Changelog
+        id: changelog
+        run: |
+          LAST_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          
+          if [ -z "$LAST_TAG" ]; then
+            echo "Este es el primer release. No hay commits anteriores para el changelog."
+            echo "changelog=## ${{ steps.version.outputs.tag_name }}\n\nPrimer release del proyecto." >> $GITHUB_OUTPUT
+          else
+            echo "Generando changelog desde $LAST_TAG hasta ${{ steps.version.outputs.tag_name }}..."
+            
+            # Obtiene los commits entre tags
+            COMMITS=$(git log --pretty=format:"- %s (%h)" $LAST_TAG..HEAD)
+            
+            # Agrupa por tipo de commit (feat, fix, etc.)
+            FEAT=$(git log --pretty=format:"- %s (%h)" --grep="^feat" $LAST_TAG..HEAD)
+            FIX=$(git log --pretty=format:"- %s (%h)" --grep="^fix" $LAST_TAG..HEAD)
+            OTHER=$(git log --pretty=format="- %s (%h)" --grep="^[^f]" $LAST_TAG..HEAD)
+            
+            CHANGELOG="## ${{ steps.version.outputs.tag_name }}\n\n"
+            CHANGELOG+="**Release Date**: $(date '+%Y-%m-%d')\n\n"
+            
+            if [ -n "$FEAT" ]; then
+              CHANGELOG+="### ✨ Novedades\n\n$FEAT\n\n"
+            fi
+            
+            if [ -n "$FIX" ]; then
+              CHANGELOG+="### 🐛 Correcciones\n\n$FIX\n\n"
+            fi
+            
+            if [ -n "$OTHER" ]; then
+              CHANGELOG+="### 📝 Otros cambios\n\n$OTHER\n\n"
+            fi
+            
+            if [ -z "$FEAT" ] && [ -z "$FIX" ] && [ -z "$OTHER" ]; then
+              CHANGELOG+="### 📝 Cambios\n\n- Actualización automática del proyecto\n\n"
+            fi
+            
+            echo "$CHANGELOG"
+            echo "changelog<<EOF" >> $GITHUB_OUTPUT
+            echo "$CHANGELOG" >> $GITHUB_OUTPUT
+            echo "EOF" >> $GITHUB_OUTPUT
+          fi
+      
+      # Crea el GitHub Release con el changelog y el artefacto
+      - name: Crear GitHub Release
+        id: create-release
+        uses: actions/create-release@v4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          release_name: Release ${{ steps.version.outputs.tag_name }}
+          body: ${{ steps.changelog.outputs.changelog }}
+          draft: false
+          prerelease: false
+      
+      # Sube el artefacto como asset del release
+      - name: Subir artefacto al release
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create-release.outputs.upload_url }}
+          asset_path: ./release-artifact.tar.gz
+          asset_name: release-${{ steps.version.outputs.tag_name }}.tar.gz
+          asset_content_type: application/gzip
+      
+      # Notificación de éxito (placeholder para integración con Slack)
+      - name: Notificar en Slack
+        if: success()
+        run: |
+          echo "✅ Release ${{ steps.version.outputs.tag_name }} creado exitosamente"
+          echo "Url del release: ${{ steps.create-release.outputs.html_url }}"
+          # Nota: Para habilitar notificaciones a Slack, configura el secret CARVAJAL_SLACK_WEBHOOK
+          # y descomenta la siguiente acción:
+          # - name: Enviar notificación a Slack
+          #   uses: slackapi/slack-github-action@v1
+          #   with:
+          #     webhook: ${{ secrets.CARVAJAL_SLACK_WEBHOOK }}
+          #     webhook_type: "incoming-webhook"
+          #     message: |
+          #       🚀 *Release ${{ steps.version.outputs.tag_name }} publicado!*
+          #       Ver: ${{ steps.create-release.outputs.html_url }}
+          
+      # Notificación de fallo
+      - name: Notificar fallo
+        if: failure()
+        run: |
+          echo "❌ Fallo en el workflow de release"
+          echo "Revisa los logs para más detalles"

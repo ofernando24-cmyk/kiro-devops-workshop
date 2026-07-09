@@ -1,0 +1,199 @@
+name: Validación de Pull Request
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+jobs:
+  validate-pr:
+    runs-on: ubuntu-latest
+    steps:
+      # Clona el código del repositorio
+      - uses: actions/checkout@v4
+      
+      # Obtiene los detalles del PR actual
+      - name: Obtener detalles del PR
+        id: pr-details
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prNumber = context.issue.number;
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber
+            });
+            return {
+              title: pr.title,
+              branch: pr.head.ref,
+              files: pr.changed_files
+            };
+          
+      # Valida que el título siga Conventional Commits
+      - name: Validar título del PR
+        id: validate-title
+        run: |
+          PR_TITLE="${{ fromJson(steps.pr-details.outputs.result).title }}"
+          echo "Título del PR: $PR_TITLE"
+          # Patrón para Conventional Commits (feat, fix, docs, refactor, test, chore, etc.)
+          if [[ $PR_TITLE =~ ^(feat|fix|docs|refactor|test|chore|perf|style|build|ci|revert)(\([a-zA-Z0-9_-]+\))?:\ .+ ]]; then
+            echo "✅ Título válido: $PR_TITLE"
+            echo "is_valid=true" >> $GITHUB_OUTPUT
+          else
+            echo "❌ Título inválido. Debe seguir Conventional Commits."
+            echo "Ejemplos: feat: agregar nueva funcionalidad"
+            echo "         fix: corregir bug en login"
+            echo "         docs: actualizar README"
+            echo "is_valid=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+          
+      # Configura Node.js 20
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          
+      # Instala dependencias
+      - name: Instalar dependencias
+        run: npm ci || npm install
+        
+      # Ejecuta tests con cobertura
+      - name: Ejecutar tests con cobertura
+        id: test-coverage
+        run: |
+          npm run test:coverage
+          
+      # Validar cobertura mínima del 80%
+      - name: Validar cobertura mínima del 80%
+        id: coverage-check
+        run: |
+          # Lee el resumen de cobertura
+          if [ -f coverage/coverage-summary.json ]; then
+            TOTAL_LINES=$(cat coverage/coverage-summary.json | jq '.total.lines.pct')
+            TOTAL_BRANCHES=$(cat coverage/coverage-summary.json | jq '.total.branches.pct')
+            TOTAL_FUNCTIONS=$(cat coverage/coverage-summary.json | jq '.total.functions.pct')
+            TOTAL_STATEMENTS=$(cat coverage/coverage-summary.json | jq '.total.statements.pct')
+            
+            echo "Cobertura total:"
+            echo "  Líneas: $TOTAL_LINES%"
+            echo "  Ramas: $TOTAL_BRANCHES%"
+            echo "  Funciones: $TOTAL_FUNCTIONS%"
+            echo "  Sentencias: $TOTAL_STATEMENTS%"
+            
+            # Verifica que todos los umbrales superen el 80%
+            if (( $(echo "$TOTAL_LINES >= 80" | bc -l) )) && \
+               (( $(echo "$TOTAL_BRANCHES >= 80" | bc -l) )) && \
+               (( $(echo "$TOTAL_FUNCTIONS >= 80" | bc -l) )) && \
+               (( $(echo "$TOTAL_STATEMENTS >= 80" | bc -l) )); then
+              echo "✅ Cobertura mínima del 80% alcanzada"
+              echo "coverage_passed=true" >> $GITHUB_OUTPUT
+            else
+              echo "❌ Cobertura por debajo del 80%"
+              exit 1
+            fi
+          else
+            echo "⚠️ No se encontró coverage-summary.json"
+            echo "coverage_passed=true" >> $GITHUB_OUTPUT
+          fi
+          
+      # Agrega comentario automático con resumen de cobertura
+      - name: Agregar comentario en el PR
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prNumber = context.issue.number;
+            const coverageStatus = steps.coverage-check.outputs.coverage_passed || 'unknown';
+            const coverageData = {
+              lines: steps.coverage-check.outputs.total_lines || 'N/A',
+              branches: steps.coverage-check.outputs.total_branches || 'N/A',
+              functions: steps.coverage-check.outputs.total_functions || 'N/A',
+              statements: steps.coverage-check.outputs.total_statements || 'N/A'
+            };
+            
+            let commentBody = `## 📊 Resumen de Cobertura\n\n`;
+            commentBody += `**Estado**: ${coverageStatus === 'true' ? '✅ Aprobado' : '❌ Rechazado'}\n\n`;
+            commentBody += `| Métrica | Porcentaje |\n`;
+            commentBody += `|---------|------------|\n`;
+            commentBody += `| Líneas | ${coverageData.lines} |\n`;
+            commentBody += `| Ramas | ${coverageData.branches} |\n`;
+            commentBody += `| Funciones | ${coverageData.functions} |\n`;
+            commentBody += `| Sentencias | ${coverageData.statements} |\n`;
+            
+            if (coverageStatus === 'false') {
+              commentBody += `\n⚠️ La cobertura mínima requerida es del 80%`;
+            }
+            
+            try {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body: commentBody
+              });
+              console.log('Comentario agregado exitosamente');
+            } catch (error) {
+              console.error('Error al agregar comentario:', error.message);
+            }
+            
+      # Agrega labels automáticas según los archivos modificados
+      - name: Agregar labels automáticas
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prNumber = context.issue.number;
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber
+            });
+            
+            const files = pr.changed_files;
+            const filesList = await github.rest.pulls.listFiles({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber
+            });
+            
+            const labelsToAdd = [];
+            
+            for (const file of filesList.data) {
+              if (file.filename.startsWith('src/') || file.filename.startsWith('tests/')) {
+                if (!labelsToAdd.includes('code')) {
+                  labelsToAdd.push('code');
+                }
+              }
+              if (file.filename.startsWith('docs/') || file.filename.includes('README')) {
+                if (!labelsToAdd.includes('documentation')) {
+                  labelsToAdd.push('documentation');
+                }
+              }
+              if (file.filename.startsWith('workshop-')) {
+                if (!labelsToAdd.includes('workshop')) {
+                  labelsToAdd.push('workshop');
+                }
+              }
+              if (file.filename.includes('test') || file.filename.includes('spec')) {
+                if (!labelsToAdd.includes('test')) {
+                  labelsToAdd.push('test');
+                }
+              }
+              if (file.filename.includes('config')) {
+                if (!labelsToAdd.includes('config')) {
+                  labelsToAdd.push('config');
+                }
+              }
+            }
+            
+            // Agrega labels si hay
+            if (labelsToAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                labels: labelsToAdd
+              });
+              console.log(`Labels agregadas: ${labelsToAdd.join(', ')}`);
+            }

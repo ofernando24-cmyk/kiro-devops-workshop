@@ -1,4 +1,4 @@
-name: Integración Continua
+name: CI Pipeline
 
 on:
   push:
@@ -9,22 +9,41 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # Prueba en múltiples versiones de Node.js
+    strategy:
+      matrix:
+        node-version: [18, 20]
     steps:
+      # Clona el código del repositorio
       - uses: actions/checkout@v4
       
-      - name: Configurar Node.js 20
+      # Caching de node_modules para acelerar ejecuciones subsecuentes
+      - name: Cache de node_modules
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ matrix.node-version }}-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ matrix.node-version }}-
+            
+      # Configura Node.js en el runner
+      - name: Configurar Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: ${{ matrix.node-version }}
           
+      # Instala las dependencias del proyecto
       - name: Instalar dependencias
         run: npm ci
         
+      # Ejecuta el linting para verificar la calidad del código
       - name: Lint
         run: npm run lint
         
+      # Ejecuta los tests del proyecto
       - name: Test
         run: npm test
         
+      # Ejecuta el build del proyecto
       - name: Build
         run: npm run build

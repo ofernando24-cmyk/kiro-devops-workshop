@@ -1,0 +1,18 @@
+# Configuración de labeler automático para GitHub Actions
+
+# Etiqueta para cambios en workflows y configuración de CI/CD
+ci:
+  - .github/**/*
+
+# Etiqueta para cambios en documentación
+docs:
+  - '*.md'
+  - docs/**/*
+
+# Etiqueta para cambios en tests
+tests:
+  - tests/**/*
+
+# Etiqueta para cambios en código fuente
+source:
+  - src/**/*
