@@ -1,0 +1,19 @@
+{
+  "name": "kiro-devops-workshop",
+  "version": "1.0.0",
+  "description": "Workshop DevOps con Kiro - Carvajal",
+  "main": "index.js",
+  "scripts": {
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "lint": "eslint .",
+    "build": "echo 'Build exitoso'"
+  },
+  "keywords": ["devops", "kiro", "workshop"],
+  "author": "Equipo Carvajal",
+  "license": "MIT",
+  "devDependencies": {
+    "eslint": "^8.57.0",
+    "jest": "^29.7.0"
+  }
+}

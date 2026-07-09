@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Validar que workflows incluyan step de tests",
+      "trigger": "PreToolUse",
+      "description": "Valida que YAML en .github/workflows incluya step de tests",
+      "matcher": "fs_write|str_replace|fs_append",
+      "action": {
+        "type": "command",
+        "command": "powershell -Command \" $inputContent = $stdin | ConvertFrom-Json; $toolName = $inputContent.toolName; if ($toolName -in @('fs_write', 'str_replace', 'fs_append')) { $filePath = $inputContent.params.path; if ($filePath -match '\\\\.github/workflows/.*\\.ya?ml$') { $content = Get-Content -Path $filePath -Raw; if ($content -notmatch 'name:\\s*[\\\"'']?test[\\\"'']?\\s*$' -and $content -notmatch 'run:\\s*npm\\s+test' -and $content -notmatch 'run:\\s*npm\\s+run\\s+test') { Write-Output '{\\\"hookSpecificOutput\\\":{\\\"permissionDecision\\\":\\\"ask\\\",\\\"permissionDecisionReason\\\":\\\"El workflow no incluye un step de tests. Por favor agrega un step con 'npm test' antes de continuar.\\\"}}'; exit 2 } } } exit 0 \""
+      }
+    }
+  ]
+}

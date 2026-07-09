@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Recordatorio de test para archivos JS en src",
+      "trigger": "PostFileCreate",
+      "description": "Recuerda crear tests cuando se crea un archivo JS en src",
+      "matcher": "src/.*\\.js$",
+      "action": {
+        "type": "agent",
+        "prompt": "Cuando se cree un archivo .js en la carpeta src/, recuerda al usuario que debe crear el test correspondiente en tests/ siguiendo la convención de Jest (nombre del archivo + .test.js).\n</prompt>"
+      }
+    }
+  ]
+}
