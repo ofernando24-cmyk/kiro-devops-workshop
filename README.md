@@ -1,5 +1,7 @@
 # Kiro DevOps Workshop
 
+[![CI Pipeline](https://github.com/ofernando24-cmyk/kiro-devops-workshop/actions/workflows/ci.yml/badge.svg)](https://github.com/ofernando24-cmyk/kiro-devops-workshop/actions/workflows/ci.yml)
+
 Workshop práctico para aprender DevOps con Kiro y GitHub Actions.
 
 ## Stack Tecnológico
